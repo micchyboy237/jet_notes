@@ -135,6 +135,28 @@ llama-server \
   -np 1
 
 
+# https://huggingface.co/HauhauCS/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive
+
+llama-server \
+  --alias qwen3.5-uncensored:4b \
+  --tags llm \
+  --model /Users/jethroestrada/.cache/llama_cpp/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf \
+  --mmproj /Users/jethroestrada/.cache/llama_cpp/mmproj-Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-BF16.gguf \
+  -ngl 99 \
+  -c 12288 \
+  -b 512 \
+  -ub 256 \
+  --flash-attn on \
+  --cont-batching \
+  --cache-type-k q8_0 \
+  --cache-type-v q8_0 \
+  --cache-prompt \
+  --image-max-tokens 1024 \
+  --jinja \
+  --host 0.0.0.0 \
+  --port 9080
+
+
 # https://huggingface.co/Qwen/Qwen3.5-0.8B
 llama-server \
   -m "/Users/jethroestrada/.cache/llama.cpp/llm_models/Qwen3.5-0.8B-Q4_K_M.gguf" \
