@@ -167,7 +167,11 @@ def process_chat_completion(flow: http.HTTPFlow, req_dir: Path):
 
     # Save raw stream for debugging
     if resp_body_str:
-        save_file(resp_dir / "raw_stream.md", resp_body_str)
+        parsed_raw = safe_json_loads(resp_body_str)
+        if parsed_raw is not None:
+            save_json_file(resp_dir / "raw_stream.json", parsed_raw)
+        else:
+            save_file(resp_dir / "raw_stream.md", resp_body_str)
 
     # Parse the stream
     content, reasoning, tool_calls, usage = parse_sse_stream(resp_body_str)
