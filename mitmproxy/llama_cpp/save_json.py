@@ -178,7 +178,11 @@ def process_chat_completion(flow: http.HTTPFlow, req_dir: Path):
 
     # Save derived files
     if content:
-        save_file(resp_dir / "content.md", content)
+        parsed_raw = safe_json_loads(content)
+        if parsed_raw is not None:
+            save_json_file(resp_dir / "content.json", parsed_raw)
+        else:
+            save_file(resp_dir / "content.md", content)
 
     if reasoning:
         save_file(resp_dir / "reasoning_content.md", reasoning)

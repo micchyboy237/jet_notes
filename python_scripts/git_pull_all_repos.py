@@ -1,5 +1,6 @@
 """
 git_pull_all_repos.py – Pull all Git repositories under a directory.
+
 Features:
   • Resumable: state is saved after every repo; use --continue after Ctrl+C.
   • Retry failed: use --only-failed to retry only previously failed repos.
