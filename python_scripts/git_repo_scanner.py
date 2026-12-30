@@ -1,31 +1,51 @@
 """
 Git Repository Scanner
 
-Recursively scans a base directory for Git repositories and extracts metadata
-including last commit details, file lists, and README information.
+A utility to recursively scan directories for Git repositories and extract
+metadata such as last commit details, changed files, and README information.
 
-Usage Examples:
-    1. Basic Usage:
+Python API Usage Examples:
+    1. Basic Scan:
         from git_repo_scanner import scan_git_repositories
 
-        results = scan_git_repositories('/path/to/projects')
+        # Scan current directory for repos active in the last 6 months
+        results, skipped = scan_git_repositories('.')
+
         for repo in results:
             print(f"{repo['repo_path']}: {repo['last_commit']['date']}")
 
-    2. Save to JSON:
+    2. Custom Filter & Output:
         import json
-        results = scan_git_repositories('/home/user/code')
-        with open('repos.json', 'w') as f:
+        from git_repo_scanner import scan_git_repositories
+
+        # Scan a specific path, including all history (0 months filter)
+        results, skipped = scan_git_repositories('/home/user/code', months_filter=0)
+
+        with open('my_repos.json', 'w') as f:
             json.dump(results, f, indent=2, default=str)
 
-    3. Command Line Execution:
-        python git_repo_scanner.py /path/to/base/dir
+CLI Usage Examples:
+    1. Scan current directory (default 6-month filter):
+        $ python git_repo_scanner.py
+
+    2. Scan a specific directory:
+        $ python git_repo_scanner.py /path/to/projects
+
+    3. Disable time filter (scan all repos regardless of age):
+        $ python git_repo_scanner.py /path/to/projects --months 0
+
+    4. Change activity window to 1 year:
+        $ python git_repo_scanner.py . --months 12
+
+    5. Specify a custom output filename:
+        $ python git_repo_scanner.py /var/www --output report.json
 """
 
+import argparse
 import json
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 try:
@@ -80,17 +100,6 @@ def find_readme_file(repo: Repo) -> tuple[str | None, str | None]:
     Returns:
         Tuple of (readme_path, readme_filename) or (None, None) if not found
     """
-    # Common README filenames to check (case-insensitive)
-    readme_patterns = [
-        "README.md",
-        "README.rst",
-        "README.txt",
-        "README",
-        "readme.md",
-        "Readme.md",
-        "README.MD",
-    ]
-
     try:
         # Get the tree from the latest commit
         tree = repo.head.commit.tree
@@ -178,6 +187,7 @@ def get_last_commit_info(repo: Repo) -> dict | None:
                 "author": last_commit.author.name,
                 "message": last_commit.message.strip(),
             },
+            "files_changed_in_last_commit": files_changed,
             "readme": {
                 "path": readme_path,
                 "name": readme_name,
@@ -185,44 +195,76 @@ def get_last_commit_info(repo: Repo) -> dict | None:
                 if readme_last_commit_date
                 else None,
             },
-            "files_changed_in_last_commit": files_changed,
         }
     except Exception as e:
         print(f"Error processing repository {repo.working_tree_dir}: {e}")
         return None
 
 
-def scan_git_repositories(base_dir: str) -> list[dict]:
+def scan_git_repositories(
+    base_dir: str, months_filter: int = 6
+) -> tuple[list[dict], int]:
     """
     Main function to scan for Git repositories and extract information.
 
     Results are sorted by last commit date in descending order (newest first).
+    Only includes repositories with activity within the specified months.
 
     Args:
         base_dir: Base directory to search for Git repositories
+        months_filter: Only include repos with commits in the last N months.
+                       Use 0 to disable the filter.
 
     Returns:
-        List of dictionaries containing repository information,
-        sorted by last commit date (newest first).
+        Tuple of (List of dictionaries containing repository information,
+                  Number of skipped repositories)
     """
     print(f"Scanning for Git repositories in: {base_dir}")
+    if months_filter > 0:
+        print(f"Filtering for activity within the last {months_filter} months...\n")
+    else:
+        print("No time filter applied (scanning all repositories).\n")
 
     # Find all Git repositories
     repos = find_git_repositories(base_dir)
-    print(f"Found {len(repos)} Git repositories\n")
+    print(
+        f"Found {len(repos)} Git repositories total. Checking for recent activity...\n"
+    )
 
     results = []
+    cutoff_date = (
+        datetime.now() - timedelta(days=months_filter * 30.44)
+        if months_filter > 0
+        else None
+    )
+
+    skipped_count = 0
 
     for repo_path in repos:
-        print(f"Processing: {repo_path}")
         try:
             repo = Repo(str(repo_path))
+
+            # Check date filter before doing heavy processing
+            if cutoff_date:
+                try:
+                    last_commit_date = datetime.fromtimestamp(
+                        repo.head.commit.committed_date
+                    )
+                    if last_commit_date < cutoff_date:
+                        skipped_count += 1
+                        repo.close()
+                        continue
+                except Exception:
+                    repo.close()
+                    continue
+
             info = get_last_commit_info(repo)
 
             if info:
                 results.append(info)
 
                 # Print summary
+                print(f"Processing: {repo_path}")
                 print(f"  Last Commit: {info['last_commit']['hex'][:8]}...")
                 print(f"  Date: {info['last_commit']['date']}")
                 print(f"  Files changed: {len(info['files_changed_in_last_commit'])}")
@@ -237,25 +279,62 @@ def scan_git_repositories(base_dir: str) -> list[dict]:
 
             repo.close()
         except Exception as e:
-            print(f"  Error: {e}\n")
+            print(f"  Error processing {repo_path}: {e}\n")
 
     # Sort by 'last_commit.date' in descending order (newest first)
     # ISO format strings are lexicographically sortable
     results.sort(key=lambda x: x["last_commit"]["date"], reverse=True)
 
-    return results
+    return results, skipped_count
+
+
+def parse_args():
+    """Parse command line arguments."""
+    parser = argparse.ArgumentParser(
+        description="Git Repository Scanner: Recursively scans a directory for Git repos and extracts metadata.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  %(prog)s /home/user/projects
+  %(prog)s . --months 12
+  %(prog)s /var/www --output custom_report.json
+        """,
+    )
+
+    parser.add_argument(
+        "base_dir",
+        nargs="?",
+        default=".",
+        help="The base directory to scan for Git repositories (default: current directory)",
+    )
+
+    parser.add_argument(
+        "--months",
+        type=int,
+        default=6,
+        help="Only include repositories with commits in the last N months (default: 6). Use 0 to disable filter.",
+    )
+
+    parser.add_argument(
+        "--output",
+        type=str,
+        default=None,
+        help="Custom output filename for the JSON report (default: git_repos_info.json in base_dir)",
+    )
+
+    return parser.parse_args()
 
 
 if __name__ == "__main__":
-    # Determine base directory from command line argument or use default
-    if len(sys.argv) > 1:
-        base_directory = sys.argv[1]
-    else:
-        base_directory = "."  # Current directory as default
-        print("No directory specified. Using current directory.")
+    args = parse_args()
 
     try:
-        results = scan_git_repositories(base_directory)
+        base_directory = args.base_dir
+        months_filter = args.months
+
+        results, skipped_count = scan_git_repositories(
+            base_directory, months_filter=months_filter
+        )
 
         # Print top 5 most recently updated repos FIRST
         if results:
@@ -265,9 +344,21 @@ if __name__ == "__main__":
                 print(f"   Date: {repo['last_commit']['date']}")
                 print(f"   Author: {repo['last_commit']['author']}")
 
-        # Save results to JSON UNDER the base dir
+        # Print skipped count
+        if skipped_count > 0:
+            print(
+                f"\nSkipped {skipped_count} repositories older than {months_filter} months."
+            )
+
+        # Determine output file path
         base_path = Path(base_directory).resolve()
-        output_file = base_path / "git_repos_info.json"
+        if args.output:
+            # If custom output is provided, use it relative to current dir or as absolute
+            output_file = Path(args.output)
+            if not output_file.is_absolute():
+                output_file = base_path / output_file
+        else:
+            output_file = base_path / "git_repos_info.json"
 
         with open(output_file, "w") as f:
             json.dump(results, f, indent=2, default=str)
