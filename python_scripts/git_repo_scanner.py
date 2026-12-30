@@ -135,15 +135,7 @@ def get_last_commit_info(repo: Repo) -> dict | None:
         # Get hex SHA of the commit
         commit_hex = last_commit.hexsha
 
-        # Get files changed in the last commit
-        # Method 1: Get files from the commit's tree
-        files_in_commit = []
-        tree = last_commit.tree
-        for item in tree.traverse():
-            if item.type == "blob":
-                files_in_commit.append(item.path)
-
-        # Method 2: Get files that were modified/added/deleted in this specific commit
+        # Get files that were modified/added/deleted in this specific commit
         # Compare with parent commit if available
         files_changed = []
         if last_commit.parents:
@@ -155,8 +147,12 @@ def get_last_commit_info(repo: Repo) -> dict | None:
                 if diff_item.b_path and diff_item.b_path != diff_item.a_path:
                     files_changed.append(diff_item.b_path)
         else:
-            # Initial commit - all files are "changed"
-            files_changed = files_in_commit.copy()
+            # Initial commit: We can't diff against a parent, so we list
+            # all files in the tree as "changed" for context.
+            tree = last_commit.tree
+            for item in tree.traverse():
+                if item.type == "blob":
+                    files_changed.append(item.path)
 
         # Find README info
         readme_path, readme_name = find_readme_file(repo)
@@ -182,8 +178,6 @@ def get_last_commit_info(repo: Repo) -> dict | None:
                 "author": last_commit.author.name,
                 "message": last_commit.message.strip(),
             },
-            "files_in_last_commit": files_in_commit,
-            "files_changed_in_last_commit": files_changed,
             "readme": {
                 "path": readme_path,
                 "name": readme_name,
@@ -191,6 +185,7 @@ def get_last_commit_info(repo: Repo) -> dict | None:
                 if readme_last_commit_date
                 else None,
             },
+            "files_changed_in_last_commit": files_changed,
         }
     except Exception as e:
         print(f"Error processing repository {repo.working_tree_dir}: {e}")
@@ -230,7 +225,6 @@ def scan_git_repositories(base_dir: str) -> list[dict]:
                 # Print summary
                 print(f"  Last Commit: {info['last_commit']['hex'][:8]}...")
                 print(f"  Date: {info['last_commit']['date']}")
-                print(f"  Files in commit: {len(info['files_in_last_commit'])}")
                 print(f"  Files changed: {len(info['files_changed_in_last_commit'])}")
                 if info["readme"]["path"]:
                     print(f"  README: {info['readme']['path']}")
@@ -263,21 +257,24 @@ if __name__ == "__main__":
     try:
         results = scan_git_repositories(base_directory)
 
-        # Save results to JSON
-        output_file = "git_repos_info.json"
-        with open(output_file, "w") as f:
-            json.dump(results, f, indent=2, default=str)
-
-        print(f"\nTotal repositories processed: {len(results)}")
-        print(f"Results saved to {output_file}")
-
-        # Print top 5 most recently updated repos
+        # Print top 5 most recently updated repos FIRST
         if results:
             print("\nTop 5 Most Recently Updated Repositories:")
             for i, repo in enumerate(results[:5]):
                 print(f"{i + 1}. {repo['repo_path']}")
                 print(f"   Date: {repo['last_commit']['date']}")
                 print(f"   Author: {repo['last_commit']['author']}")
+
+        # Save results to JSON UNDER the base dir
+        base_path = Path(base_directory).resolve()
+        output_file = base_path / "git_repos_info.json"
+
+        with open(output_file, "w") as f:
+            json.dump(results, f, indent=2, default=str)
+
+        # Print final stats LAST
+        print(f"\nTotal repositories processed: {len(results)}")
+        print(f"Results saved to {output_file}")
 
     except FileNotFoundError as e:
         print(e)
